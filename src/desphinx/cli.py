@@ -3,13 +3,16 @@
 Run `desphinx PATH...` to report markup in the Python files under
 each path, or add `--fix` to rewrite what can be rewritten first. Add
 `--docstring-style` to also rewrite field lists, and `--unsafe-fixes` to also
-rewrite literal blocks to Python code blocks. The exit status is 1 if anything
-was reported or rewritten, as for `ruff check --fix`.
+rewrite literal blocks to Python code blocks. Docstrings made from `#:` comments
+are wrapped to ruff's `line-length`, or `--line-length`. The exit status is 1 if
+anything was reported or rewritten, as for `ruff check --fix`.
 """
 
 import argparse
 import fnmatch
+import functools
 import sys
+import tomllib
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
@@ -18,6 +21,34 @@ from desphinx.checker import RULES, check, fix
 __all__ = ["main"]
 
 _SKIP_DIRS = {"__pycache__", "node_modules", "site", "build", "dist"}
+_DEFAULT_LINE_LENGTH = 88
+
+
+@functools.cache
+def _ruff_line_length(directory: Path) -> int:
+    """Read `line-length` from the ruff configuration ruff would use here.
+
+    That is the first `.ruff.toml`, `ruff.toml`, or `pyproject.toml` with a
+    `[tool.ruff]` table, in `directory` or above it. An `extend`ed file is not
+    followed.
+    """
+    for name in (".ruff.toml", "ruff.toml", "pyproject.toml"):
+        path = directory / name
+        if not path.is_file():
+            continue
+        try:
+            config = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            continue
+        if name == "pyproject.toml":
+            if "ruff" not in config.get("tool", {}):
+                continue
+            config = config["tool"]["ruff"]
+        length = config.get("line-length")
+        return length if isinstance(length, int) else _DEFAULT_LINE_LENGTH
+    if directory.parent == directory:
+        return _DEFAULT_LINE_LENGTH
+    return _ruff_line_length(directory.parent)
 
 
 def _python_files(paths: Iterable[Path], exclude: Sequence[str]) -> Iterator[Path]:
@@ -69,6 +100,13 @@ def _parser() -> argparse.ArgumentParser:
         "google or numpy sections by --fix, and not reported for sphinx",
     )
     parser.add_argument(
+        "--line-length",
+        type=int,
+        metavar="N",
+        help="with --fix, wrap docstrings made from #: comments to N columns "
+        "(default: ruff's line-length, else 88)",
+    )
+    parser.add_argument(
         "--exclude",
         action="append",
         default=[],
@@ -96,15 +134,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     for path in _python_files(args.paths, args.exclude):
         source = path.read_text(encoding="utf-8")
         try:
-            if (
-                args.fix
-                and (fixed := fix(source, style=style, unsafe=args.unsafe_fixes))
-                != source
-            ):
-                path.write_text(fixed, encoding="utf-8")
-                print(f"{path}: fixed")
-                source = fixed
-                failed = True
+            if args.fix:
+                length = args.line_length or _ruff_line_length(path.resolve().parent)
+                fixed = fix(
+                    source, style=style, unsafe=args.unsafe_fixes, line_length=length
+                )
+                if fixed != source:
+                    path.write_text(fixed, encoding="utf-8")
+                    print(f"{path}: fixed")
+                    source = fixed
+                    failed = True
             findings = check(source, style=style)
         except SyntaxError as e:
             print(f"{path}: skipped, not valid Python ({e.msg})", file=sys.stderr)
