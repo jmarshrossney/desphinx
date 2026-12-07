@@ -11,6 +11,7 @@ Inside a docstring, fenced code blocks and doctest lines are skipped.
 import ast
 import io
 import re
+import textwrap
 import tokenize
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -258,8 +259,29 @@ def _following(tree: ast.AST) -> dict[ast.AST, ast.AST | None]:
     return after
 
 
-def _fix_attribute_comments(source: str) -> str:
-    """Move each run of `#:` comments to a docstring below its assignment."""
+def _wrap(line: str, width: int) -> list[str]:
+    """Wrap `line` to `width` at its own indent, leaving long words whole."""
+    if len(line) <= width:
+        return [line]
+    body = line.lstrip()
+    indent = line[: len(line) - len(body)]
+    return textwrap.wrap(
+        body,
+        width,
+        initial_indent=indent,
+        subsequent_indent=indent,
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
+
+
+def _fix_attribute_comments(source: str, line_length: int) -> str:
+    """Move each run of `#:` comments to a docstring below its assignment.
+
+    The docstring goes on one line if it fits within `line_length`, and
+    otherwise has its quotes on separate lines, with any line still too long
+    wrapped.
+    """
     lines = source.splitlines(keepends=True)
     tree = ast.parse(source)
     after = _following(tree)
@@ -294,11 +316,16 @@ def _fix_attribute_comments(source: str) -> str:
         nl = _newline(lines[last - 1])
         if not lines[last - 1].endswith("\n"):
             lines[last - 1] += nl
-        if len(text) == 1 and not text[0].endswith('"'):
-            doc = [f'{pad}"""{text[0]}"""{nl}']
+        one = f'{pad}"""{text[0]}"""'
+        if len(text) == 1 and not text[0].endswith('"') and len(one) <= line_length:
+            doc = [one + nl]
         else:
-            body = [f"{pad}{t}{nl}" if t else nl for t in text[1:]]
-            doc = [f'{pad}"""{text[0]}{nl}', *body, f'{pad}"""{nl}']
+            wrapped = [
+                *_wrap(f'{pad}"""{text[0]}', line_length),
+                *(w for t in text[1:] for w in _wrap(pad + t, line_length)),
+            ]
+            body = [w + nl if w.strip() else nl for w in wrapped]
+            doc = [*body, f'{pad}"""{nl}']
         lines[last:last] = doc
         del lines[first - 1 : start - 1]
     return "".join(lines)
@@ -328,7 +355,13 @@ def _fix_docstring_blocks(source: str, style: str | None, unsafe: bool) -> str:
     return "".join(lines)
 
 
-def fix(source: str, *, style: str | None = None, unsafe: bool = False) -> str:
+def fix(
+    source: str,
+    *,
+    style: str | None = None,
+    unsafe: bool = False,
+    line_length: int = 88,
+) -> str:
     """Rewrite the markup that has one Markdown equivalent.
 
     Rewrites Sphinx roles to inline code, reST hyperlinks to Markdown links,
@@ -344,6 +377,8 @@ def fix(source: str, *, style: str | None = None, unsafe: bool = False) -> str:
         unsafe: Also rewrite literal blocks, and code directives with no
             language, to fenced blocks marked `python`. Sphinx highlights them
             as Python by default, but the docstring does not say so.
+        line_length: The longest line a docstring made from `#:` comments may
+            have, before its quotes go on separate lines and it is wrapped.
 
     Returns:
         The rewritten source, identical to `source` if nothing applied.
@@ -352,5 +387,5 @@ def fix(source: str, *, style: str | None = None, unsafe: bool = False) -> str:
         SyntaxError: If `source` is not valid Python.
     """
     source = _fix_lines(source)
-    source = _fix_attribute_comments(source)
+    source = _fix_attribute_comments(source, line_length)
     return _fix_docstring_blocks(source, style, unsafe)

@@ -128,6 +128,39 @@ def test_fix_rewrites(before, after):
     assert check(after) == []
 
 
+LONG = "Elevations beyond these are not land surface, so are likely an undeclared fill value."
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (f"#: {LONG}\nX = 1\n", f'X = 1\n"""{LONG}\n"""\n'),
+        (
+            f"class A:\n    #: {LONG}\n    x = 1\n",
+            'class A:\n    x = 1\n    """Elevations beyond these are not land surface, so'
+            ' are likely an undeclared fill\n    value.\n    """\n',
+        ),
+        (
+            f"#: Summary.\n#:\n#:   Note: {LONG}\nX = 1\n",
+            'X = 1\n"""Summary.\n\n  Note: Elevations beyond these are not land surface,'
+            ' so are likely an undeclared fill\n  value.\n"""\n',
+        ),
+        (
+            "#: See https://example.com/" + "x" * 90 + "\nX = 1\n",
+            'X = 1\n"""See\nhttps://example.com/' + "x" * 90 + '\n"""\n',
+        ),
+    ],
+)
+def test_attribute_docstring_fits_the_line_length(before, after):
+    assert fix(before) == after
+    assert fix(after) == after
+    assert all(len(line) <= 88 or "https" in line for line in fix(before).splitlines())
+
+
+def test_attribute_docstring_line_length_is_configurable():
+    assert fix("#: Short.\nX = 1\n", line_length=11) == 'X = 1\n"""Short.\n"""\n'
+
+
 def test_fix_rewrites_field_lists_given_a_style():
     source = '"""Doc.\n\n:param x: The x.\n"""\n'
     assert fix(source) == source

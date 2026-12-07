@@ -100,3 +100,38 @@ def test_sphinx_style_does_not_report_field_lists(tmp_path):
     path.write_text('"""Doc.\n\n:param x: The x.\n"""\n')
     assert main([str(path)]) == 1
     assert main(["--docstring-style", "sphinx", str(path)]) == 0
+
+
+@pytest.mark.parametrize(
+    ("config", "name"),
+    [
+        ("[tool.ruff]\nline-length = 20\n", "pyproject.toml"),
+        ("line-length = 20\n", "ruff.toml"),
+        ("line-length = 20\n", ".ruff.toml"),
+    ],
+)
+def test_line_length_comes_from_ruff_config(tmp_path, config, name):
+    (tmp_path / name).write_text(config)
+    (tmp_path / "pkg").mkdir()
+    path = tmp_path / "pkg" / "m.py"
+    path.write_text("#: A comment of twenty-odd.\nX = 1\n")
+    assert main(["--fix", str(path)]) == 1
+    assert path.read_text() == 'X = 1\n"""A comment of\ntwenty-odd.\n"""\n'
+
+
+def test_pyproject_without_ruff_table_is_passed_over(tmp_path):
+    (tmp_path / "ruff.toml").write_text("line-length = 20\n")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "pyproject.toml").write_text("[project]\nname = 'x'\n")
+    path = tmp_path / "pkg" / "m.py"
+    path.write_text("#: A comment of twenty-odd.\nX = 1\n")
+    main(["--fix", str(path)])
+    assert path.read_text() == 'X = 1\n"""A comment of\ntwenty-odd.\n"""\n'
+
+
+def test_line_length_flag_overrides_config(tmp_path):
+    (tmp_path / "ruff.toml").write_text("line-length = 20\n")
+    path = tmp_path / "m.py"
+    path.write_text("#: A comment of twenty-odd.\nX = 1\n")
+    main(["--fix", "--line-length", "88", str(path)])
+    assert path.read_text() == 'X = 1\n"""A comment of twenty-odd."""\n'

@@ -48,6 +48,8 @@ Directories are searched recursively, skipping hidden directories and `__pycache
   `--docstring-style sphinx` stops field lists being reported at all, for projects that render them with mkdocstrings' Sphinx parser.
 - `--unsafe-fixes` also rewrites literal blocks, and code directives that name no language, to fenced blocks marked `python`.
   That is Sphinx's default highlighting, but nothing in the docstring says the code is Python.
+- `--line-length N` sets the width that docstrings made from `#:` comments are wrapped to.
+  It defaults to `line-length` from the nearest `.ruff.toml`, `ruff.toml` or `pyproject.toml` with a `[tool.ruff]` table, else 88.
 
 Admonitions are written as `!!! note`, which needs the `admonition` Markdown extension.
 See [reference](reference.md) for the rules.
